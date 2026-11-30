@@ -46,5 +46,7 @@
   },
   "limitMissing": 0,
   "directionUnknown": 330,
-  "interval": 46
+  "interval": 46,
+  "freewayRelocated": 8,
+  "freewayReoriented": 157
 }
