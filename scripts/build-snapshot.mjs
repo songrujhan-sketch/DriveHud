@@ -9,7 +9,7 @@ import { detectFormatDetail, parseNpa7320 } from '../src/data/parsers.js';
 import { normalizeRows } from '../src/data/normalize.js';
 import { dedupe } from '../src/data/dedupe.js';
 import { validate } from '../src/data/validate.js';
-import { refineFreewayCameras } from '../src/data/freeway.js';
+import { refineFreewayCameras, makeStakeIndex } from '../src/data/freeway.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dir = path.join(root, 'data', 'snapshots');
@@ -32,7 +32,8 @@ if (rows.length === 0) { console.error('找不到可用的 7320 CSV'); process.e
 const { cameras: norm, dropped } = normalizeRows(rows, 'npa7320', CONFIG);
 const { cameras: uniq, removed } = dedupe(norm, CONFIG);
 const v = validate(uniq, { total: rows.length, dropped, deduped: removed });
-const fw = refineFreewayCameras(v.cameras);
+const stakes = makeStakeIndex(JSON.parse(readFileSync(path.join(dir, 'freeway-stakes.json'), 'utf8')));
+const fw = refineFreewayCameras(v.cameras, stakes);
 const cameras = fw.cameras;
 const stats = { ...v.stats, freewayRelocated: fw.relocated, freewayReoriented: fw.reoriented };
 

@@ -7,10 +7,21 @@ export { CONFIG } from '../../config.js?v=1.10.0';
 import { CONFIG } from '../../config.js?v=1.10.0';
 import { createStore } from '../data/store.js?v=1.10.0';
 import { updateOnline, importFromFile } from '../data/update.js?v=1.10.0';
-import { refineFreewayCameras } from '../data/freeway.js?v=1.10.0';
+import { refineFreewayCameras, makeStakeIndex } from '../data/freeway.js?v=1.10.0';
 
-// 先前匯入、存在 IndexedDB 的資料沒有經過國道校正；讀出時再做一次（重複做結果相同）。
-const refined = (list) => refineFreewayCameras(list).cameras;
+// 國道校正需要里程樁資料（data/snapshots/freeway-stakes.json，約 250 KB）。
+// 匯入或先前存在 IndexedDB 的資料都在讀出時校正（重複做結果相同）；里程樁讀不到時維持原樣。
+let stakesPromise = null;
+function loadStakes() {
+  if (!stakesPromise) {
+    stakesPromise = fetch(new URL('../../data/snapshots/freeway-stakes.json?v=1.10.0', import.meta.url))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => (j ? makeStakeIndex(j) : null))
+      .catch((err) => { console.warn('讀取國道里程樁失敗', err); stakesPromise = null; return null; });
+  }
+  return stakesPromise;
+}
+const refined = async (list) => refineFreewayCameras(list, await loadStakes()).cameras;
 
 /** 資料服務：IndexedDB store + 更新／匯入；更新成功後通知訂閱者（main.js → engine.setCameras）。 */
 const store = createStore({ config: CONFIG });
@@ -22,7 +33,11 @@ async function notifyCamerasUpdated() {
   try {
     const ds = await store.loadDataset();
     if (g !== notifyGen) return; // 之後又有更新：讓最新的那次通知
-    if (ds && Array.isArray(ds.cameras)) { const list = refined(ds.cameras); for (const cb of camerasListeners) cb(list, ds); }
+    if (ds && Array.isArray(ds.cameras)) {
+      const list = await refined(ds.cameras);
+      if (g !== notifyGen) return;
+      for (const cb of camerasListeners) cb(list, ds);
+    }
   } catch (err) { console.warn('重新載入測速資料失敗', err); }
 }
 
@@ -45,12 +60,13 @@ export const dataServices = {
 
 /** 取得測速資料：先試 IndexedDB（使用者更新過的資料），再退回內建快照。回傳 { cameras, fetchedAt, origin }。 */
 export async function loadCameraDataset() {
+  loadStakes(); // 與讀取測速資料同時下載里程樁
   let ds = null;
   try { ds = await store.loadDataset(); } catch (err) { console.warn('讀取 IndexedDB 失敗', err); }
   if (!ds || !Array.isArray(ds.cameras) || ds.cameras.length === 0) {
     ds = await store.loadBundledSnapshot();
   }
-  return { cameras: refined((ds && ds.cameras) || []), fetchedAt: ds?.fetchedAt ?? null, origin: ds?.origin ?? null };
+  return { cameras: await refined((ds && ds.cameras) || []), fetchedAt: ds?.fetchedAt ?? null, origin: ds?.origin ?? null };
 }
 
 /** 取得相機清單（相容舊介面）。 */
