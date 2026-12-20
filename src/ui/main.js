@@ -66,3 +66,14 @@ function boot() {
   }
 }
 boot();
+
+// 離線與弱網重整支援：僅於 HTTPS 或本機開發環境註冊 Service Worker（不加 manifest，維持 Wake Lock 相容性）。
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  window.addEventListener('load', () => {
+    const swUrl = new URL('../../sw.js', import.meta.url).href;
+    const swScope = new URL('../../', import.meta.url).href;
+    navigator.serviceWorker.register(swUrl, { scope: swScope }).catch((err) => {
+      console.warn('Service Worker 註冊失敗', err);
+    });
+  }, { once: true });
+}

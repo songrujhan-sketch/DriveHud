@@ -7,7 +7,7 @@ import { CAMOUFLAGE, applyCamouflage } from './models/camouflage.js?v=1.10.0';
 // quality 'high'（預設）：反射地板 + 半解析度 Bloom + ACES；'low'：關閉後處理與反射。
 // 背景為展示廳漸層（四邊淡出成透明），compact 時縮成右上角小視窗；pixelRatio 上限 2。
 import * as THREE from '../../vendor/three.module.js';
-import { MODELS, getModel } from './models/index.js?v=1.10.0';
+import { MODELS, getModel, loadModelModule } from './models/index.js?v=1.10.0';
 import { countTriangles } from './models/parts.js?v=1.10.0';
 import { createStage } from './stage.js?v=1.10.0';
 
@@ -25,7 +25,8 @@ const DOOR_MS = 700;
 const DOOR_LOCK_MPS = 5 / 3.6; // 車速到 5 km/h 才鎖門；低於這個值視為停車（GPS 靜止時也會回報零星的小車速）
 const MAX_PIXEL_RATIO_HIGH = 1.5;
 const MAX_PIXEL_RATIO_LOW = 1;
-const FRAME_INTERVAL_MS = 1000 / 30;
+const FRAME_INTERVAL_MS_HIGH = 1000 / 30;
+const FRAME_INTERVAL_MS_LOW = 1000 / 24;
 const MODEL_CACHE_MAX = 4; // 快取的車模數（含目前這台）；馬車最大，約 10 萬三角形
 
 function boxCorners(min, max) {
@@ -41,14 +42,26 @@ const ROAD_ENVELOPE = boxCorners(ROAD_FRAMING.clone().negate(),ROAD_FRAMING);
 const TAU = Math.PI * 2;
 const wrapAngle = angle => THREE.MathUtils.euclideanModulo(angle+Math.PI,TAU)-Math.PI;
 
-function disposeObject(root) {
+const TEXTURE_SLOTS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap', 'bumpMap', 'specularMap', 'lightMap'];
+
+function disposeObject(root, envTex = null) {
   const mats = new Set();
   const geos = new Set();
+  const texs = new Set();
   root.traverse((o) => {
     if (o.geometry) geos.add(o.geometry);
-    if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => mats.add(m));
+    if (o.material) {
+      for (const m of (Array.isArray(o.material) ? o.material : [o.material])) {
+        mats.add(m);
+        for (const slot of TEXTURE_SLOTS) {
+          const t = m[slot];
+          if (t && t.isTexture && t !== envTex) texs.add(t);
+        }
+      }
+    }
     if (o.isLight && o.dispose) o.dispose();
   });
+  texs.forEach((t) => t.dispose());
   geos.forEach((g) => g.dispose());
   mats.forEach((m) => m.dispose());
 }
@@ -229,9 +242,9 @@ export function createCarView(canvas, opts = {}) {
   const onChange = typeof opts.onChange === 'function' ? opts.onChange : () => {};
   const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-  function buildEntry(id) {
+  function buildEntry(id, mod) {
     const def = getModel(id);
-    const c = def.build(THREE, { color: state.color });
+    const c = mod.build(THREE, { color: state.color });
     c.group.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(c.group, true);
     const points = captureOutline(c, box);
@@ -251,17 +264,17 @@ export function createCarView(canvas, opts = {}) {
     return { id: def.id, car: c, carBox: box, outline: points, triangles: countTriangles(c.group) };
   }
 
-  function getEntry(id) {
+  function getEntry(id, mod = null) {
     const key = getModel(id).id;
     let e = cache.get(key);
     if (e) { cache.delete(key); cache.set(key, e); return e; } // 最近使用移到最後
-    e = buildEntry(key);
+    e = buildEntry(key, mod);
     cache.set(key, e);
     for (const [k, old] of cache) {
       if (cache.size <= MODEL_CACHE_MAX) break;
       if (old.car === car || k === key) continue;
       cache.delete(k);
-      disposeObject(old.car.group);
+      disposeObject(old.car.group, scene.environment);
       stage.releaseCar(k);
     }
     return e;
@@ -291,8 +304,6 @@ export function createCarView(canvas, opts = {}) {
     fitCamera();
   }
 
-  function loadModel(id) { activate(getEntry(id)); }
-
   const canAnimate = () => !state.paused && inView && pageVisible() && canvas.clientWidth > 0 && canvas.clientHeight > 0
     && typeof canvas.animate === 'function' && !reducedMotion();
 
@@ -303,12 +314,69 @@ export function createCarView(canvas, opts = {}) {
     swapAnim.onfinish = () => { swapAnim = null; };
   }
 
-  function swapToPending({ warm = false } = {}) {
-    const id = pendingId;
-    pendingId = null;
-    if (id && id !== state.modelId) activate(getEntry(id));
-    if (warm && cssW && cssH && !state.paused) stage.render(viewportRect()); // 畫布透明時先畫一幀：shader 編譯發生在這裡
-    kick();
+  function runAsyncSwitch(animateOut) {
+    const targetId = pendingId;
+    if (!targetId || disposed) return;
+    switching = true;
+    onChange();
+
+    let outAnim = null;
+    let animDone = Promise.resolve();
+    if (animateOut && canAnimate()) {
+      swapAnim?.cancel();
+      outAnim = canvas.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'ease-in', fill: 'forwards' });
+      swapAnim = outAnim;
+      animDone = new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(guard);
+          resolve();
+        };
+        outAnim.onfinish = finish;
+        const guard = setTimeout(finish, 600); // 畫面被藏起來時動畫可能不會結束
+      });
+    }
+
+    const modPromise = cache.has(targetId) ? Promise.resolve(null) : loadModelModule(targetId);
+
+    Promise.all([modPromise, animDone]).then(([mod]) => {
+      if (disposed) return;
+      if (pendingId && pendingId !== targetId) {
+        if (outAnim) {
+          if (swapAnim === outAnim) swapAnim = null;
+          outAnim.cancel();
+        }
+        runAsyncSwitch(false);
+        return;
+      }
+      pendingId = null;
+      const entry = getEntry(targetId, mod);
+      activate(entry);
+      if (animateOut && cssW && cssH && !state.paused && !contextLost) stage.render(viewportRect()); // 畫布透明時先畫一幀：shader 編譯發生在這裡
+      kick();
+      switching = false;
+      if (outAnim) {
+        if (swapAnim === outAnim) swapAnim = null;
+        outAnim.cancel();
+        fadeIn(0);
+      } else if (canAnimate()) {
+        fadeIn(.35);
+      }
+      onChange();
+    }).catch((err) => {
+      console.warn('載入車款模組失敗', targetId, err);
+      if (disposed) return;
+      if (pendingId === targetId) pendingId = null;
+      switching = false;
+      if (outAnim) {
+        if (swapAnim === outAnim) swapAnim = null;
+        outAnim.cancel();
+        fadeIn(0);
+      }
+      onChange();
+    });
   }
 
   function setModel(id) {
@@ -316,32 +384,15 @@ export function createCarView(canvas, opts = {}) {
     if (key === (pendingId ?? state.modelId)) return;
     pendingId = key;
     if (switching) return; // 進行中的切換結束時會換成最新選擇
-    if (cache.has(key) || !canAnimate()) {
-      swapToPending();
+    if (cache.has(key)) {
+      pendingId = null;
+      activate(getEntry(key));
       if (canAnimate()) fadeIn(.35);
+      kick();
       onChange();
       return;
     }
-    switching = true;
-    onChange();
-    swapAnim?.cancel();
-    const out = canvas.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'ease-in', fill: 'forwards' });
-    swapAnim = out;
-    let done = false;
-    const finish = () => {
-      if (done || disposed) return;
-      done = true;
-      clearTimeout(guard);
-      try { swapToPending({ warm: true }); } finally {
-        switching = false;
-        if (swapAnim === out) swapAnim = null;
-        out.cancel();
-        fadeIn(0);
-        onChange();
-      }
-    };
-    out.onfinish = finish;
-    const guard = setTimeout(finish, 600); // 畫面被藏起來時動畫可能不會結束
+    runAsyncSwitch(canAnimate());
   }
 
   // ── 尺寸與 compact 視窗 ──
@@ -373,7 +424,7 @@ export function createCarView(canvas, opts = {}) {
   }
 
   // ── 動畫迴圈：畫面不可見時暫停；靜止且無變化時也停 ──
-  let raf = 0, lastT = 0, dirty = true, inView = true, disposed = false;
+  let raf = 0, lastT = 0, dirty = true, inView = true, disposed = false, contextLost = false;
   const pageVisible = () => typeof document === 'undefined' || !document.hidden;
 
   function needsFrames() {
@@ -383,23 +434,26 @@ export function createCarView(canvas, opts = {}) {
 
   function frame(now) {
     raf = 0;
-    if (disposed || state.paused || !inView || !pageVisible()) { lastT = 0; return; }
-    if (!dirty && lastT && (now - lastT) < FRAME_INTERVAL_MS) {
+    if (disposed || contextLost || state.paused || !inView || !pageVisible()) { lastT = 0; return; }
+    const frameInterval = state.quality === 'low' ? FRAME_INTERVAL_MS_LOW : FRAME_INTERVAL_MS_HIGH;
+    if (!dirty && lastT && (now - lastT) < frameInterval) {
       raf = requestAnimationFrame(frame);
       return;
     }
     const dt = lastT ? Math.min(0.1, (now - lastT) / 1000) : 0;
     lastT = now;
 
-    if (car && state.speedMps > 0) {
-      for (const w of car.wheels) w.rotation.x = (w.rotation.x + state.speedMps * dt / (w.userData.radius || WHEEL_RADIUS_M)) % (Math.PI * 2);
+    if (car) {
+      if (state.speedMps > 0) {
+        for (const w of car.wheels) w.rotation.x = (w.rotation.x + state.speedMps * dt / (w.userData.radius || WHEEL_RADIUS_M)) % (Math.PI * 2);
+      }
+      state.turn = THREE.MathUtils.damp(state.turn,state.turnTarget,6,dt);
+      if (Math.abs(state.turn-state.turnTarget)<.001) state.turn=state.turnTarget;
+      for (const w of car.wheels) if(w.position.z>0) {
+        w.rotation.order='YXZ'; w.rotation.y=state.turn;
+      }
+      car.group.rotation.y=state.turn*.20;
     }
-    state.turn = THREE.MathUtils.damp(state.turn,state.turnTarget,6,dt);
-    if (Math.abs(state.turn-state.turnTarget)<.001) state.turn=state.turnTarget;
-    for (const w of car.wheels) if(w.position.z>0) {
-      w.rotation.order='YXZ'; w.rotation.y=state.turn;
-    }
-    car.group.rotation.y=state.turn*.20;
     const azTarget = VIEW_AZ[state.view], elTarget = state.orbiting ? 0 : (VIEW_EL[state.view] || 0);
     if (state.orbiting || state.az !== azTarget || state.el !== elTarget) {
       if (state.orbiting) {
@@ -441,7 +495,7 @@ export function createCarView(canvas, opts = {}) {
 
   function kick() {
     dirty = true;
-    if (!raf && !disposed && !state.paused && inView && pageVisible()) raf = requestAnimationFrame(frame);
+    if (!raf && !disposed && !contextLost && !state.paused && inView && pageVisible()) raf = requestAnimationFrame(frame);
   }
 
   function setPaused(on) {
@@ -473,6 +527,31 @@ export function createCarView(canvas, opts = {}) {
   const onVis = () => { if (pageVisible()) kick(); };
   document.addEventListener('visibilitychange', onVis);
 
+  const onContextLost = (e) => {
+    e.preventDefault();
+    contextLost = true;
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    lastT = 0;
+    onChange();
+  };
+  const onContextRestored = () => {
+    if (disposed) return;
+    contextLost = false;
+    for (const e of cache.values()) {
+      e.car.group.traverse((o) => {
+        if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { m.needsUpdate = true; });
+      });
+    }
+    stage.restore();
+    if (car) stage.setCar(car.group, carBox, car.headlights, state.modelId);
+    cssPr = 0;
+    resize();
+    kick();
+    onChange();
+  };
+  canvas.addEventListener('webglcontextlost', onContextLost);
+  canvas.addEventListener('webglcontextrestored', onContextRestored);
+
   function dispose() {
     disposed = true;
     swapAnim?.cancel();
@@ -481,8 +560,10 @@ export function createCarView(canvas, opts = {}) {
     io?.disconnect();
     ro?.disconnect();
     document.removeEventListener('visibilitychange', onVis);
+    canvas.removeEventListener('webglcontextlost', onContextLost);
+    canvas.removeEventListener('webglcontextrestored', onContextRestored);
     if (car) scene.remove(car.group);
-    for (const e of cache.values()) disposeObject(e.car.group);
+    for (const e of cache.values()) disposeObject(e.car.group, scene.environment);
     cache.clear();
     car = null;
     stage.dispose();
@@ -493,10 +574,29 @@ export function createCarView(canvas, opts = {}) {
   // ── 初始化 ──
   try {
     applyDarkMode();
-    loadModel(state.modelId);
     canvas.classList.toggle('car-compact', state.compact);
     resize();
-    kick();
+    pendingId = state.modelId;
+    switching = true;
+    loadModelModule(state.modelId).then((mod) => {
+      if (disposed) return;
+      if (pendingId && pendingId !== state.modelId) {
+        runAsyncSwitch(false);
+        return;
+      }
+      pendingId = null;
+      switching = false;
+      activate(getEntry(state.modelId, mod));
+      resize();
+      kick();
+      onChange();
+    }).catch((err) => {
+      console.warn('載入初始車款失敗', state.modelId, err);
+      if (disposed) return;
+      pendingId = null;
+      switching = false;
+      onChange();
+    });
   } catch (error) {
     dispose();
     throw error;
@@ -525,6 +625,7 @@ export function createCarView(canvas, opts = {}) {
     setModel,
     /** 正在淡出／建模中：車門、噴射、視角等操作暫停，避免作用在即將被換掉的車上。 */
     get switching() { return switching; },
+    get contextLost() { return contextLost; },
     get modelId() { return pendingId ?? state.modelId; },
     canPreviewJet,
     setJetPreview,
@@ -561,7 +662,7 @@ export function createCarView(canvas, opts = {}) {
     resize,
     getInfo() {
       return {
-        model: state.modelId, cachedModels: [...cache.keys()], switching, triangles: state.triangles, compact: state.compact, speedMps: state.speedMps,
+        model: state.modelId, cachedModels: [...cache.keys()], switching, contextLost, triangles: state.triangles, compact: state.compact, speedMps: state.speedMps,
         azimuth: state.az, orbiting: state.orbiting, steeringRad: state.turn, models: MODELS.map((m) => m.id), quality: state.quality, view: state.view, scene: state.scene, time: state.time, paused: state.paused, frames, ...lastStats,
       };
     },

@@ -278,7 +278,7 @@ export function createApp({
   function syncVehicleActions() {
     const jetOn = carReady && !!car.jetPreviewActive;
     const viewLocked = jetOn && !car.orbiting;
-    const busy = carReady && !!car.switching; // 換車淡出中：操作會作用在即將被換掉的車上，先暫停
+    const busy = carReady && (!!car.switching || !!car.contextLost); // 換車淡出或 WebGL context 遺失中：暫停操作
     jetButton.hidden = !carReady || !car.canPreviewJet();
     jetButton.setAttribute('aria-pressed', String(jetOn));
     jetButton.title = jetOn ? '關閉噴射' : '開啟噴射';

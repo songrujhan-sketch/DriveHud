@@ -724,6 +724,24 @@ export function createStage(renderer, { quality = 'high' } = {}) {
       if (composer) composer.render();
       else renderer.render(scene, camera);
     },
+    /** WebGL context 遺失後恢復：重建 render target、環境貼圖與陰影快取。 */
+    restore() {
+      if (shadow) {
+        scene.remove(shadow);
+        if (!shadow.userData.cacheKey) disposeShadow(shadow);
+        shadow = null;
+      }
+      shadowCache.forEach(disposeShadow);
+      shadowCache.clear();
+      for (const k of Object.keys(envCache)) {
+        envCache[k]?.dispose?.();
+        delete envCache[k];
+      }
+      scene.environment = null;
+      beamTex.needsUpdate = true;
+      buildPipeline();
+      this.setLook(look);
+    },
     dispose() {
       if (scenery) { scene.remove(scenery.group); scenery.dispose(); }
       if (shadow && !shadow.userData.cacheKey) disposeShadow(shadow);

@@ -57,6 +57,10 @@ export function stampHtml(text, version) {
   return refs.replace(/(<script type="module">)([\s\S]*?)(<\/script>)/g, (all, a, body, b) => a + stampModule(body, version) + b);
 }
 
+export function stampSw(text, version) {
+  return text.replace(/^(const VERSION = )(['"])[^'"]*\2;/m, `$1$2${version}$2;`);
+}
+
 async function main() {
   const pkgPath = path.join(root, 'package.json');
   const pkg = JSON.parse(await readFile(pkgPath, 'utf8'));
@@ -88,6 +92,12 @@ async function main() {
   }
   await writeFile(path.join(root, 'src/version.js'),
     `// 由 scripts/set-version.mjs 產生；請勿手動修改。\nexport const VERSION = '${version}';\n`);
+  try {
+    const swPath = path.join(root, 'sw.js');
+    const before = await readFile(swPath, 'utf8');
+    const after = stampSw(before, version);
+    if (after !== before) { await writeFile(swPath, after); changed++; }
+  } catch { /* 沒有 sw.js */ }
   console.log(`版號 ${version}：更新 ${changed} 個檔案`);
 }
 
