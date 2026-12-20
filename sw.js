@@ -1,5 +1,5 @@
 // DriveHUD Service Worker：提供離線／隧道／弱網重整時的靜態資源與內建快照快取。
-const VERSION = '1.10.0';
+const VERSION = '1.10.1';
 const CACHE_NAME = `drivehud-${VERSION}`;
 
 const PRECACHE_URLS = [

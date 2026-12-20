@@ -1,7 +1,7 @@
 // 車款動態載入模組測試：確認清單完整性、預設回退與 Promise 快取行為。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MODELS, getModel, loadModelModule } from '../../src/car/models/index.js?v=1.10.0';
+import { MODELS, getModel, loadModelModule } from '../../src/car/models/index.js';
 
 test('MODELS 包含 9 款車且皆具備 load 函式', () => {
   assert.equal(MODELS.length, 9);

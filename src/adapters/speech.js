@@ -2,7 +2,7 @@
 // 可靠度：
 // - 正在播報時才先 cancel()，並稍等一下再 speak()；iOS Safari 在 cancel() 後立刻 speak() 偶爾會吞掉新的句子。
 // - 播報結果用 onStatus(cb) 回報：開始發聲 → true；出錯或逾時沒有開始 → false（顯示「語音無法播放」）。
-import { CONFIG } from '../../config.js?v=1.10.0';
+import { CONFIG } from '../../config.js?v=1.10.1';
 
 export const SPEAK_AFTER_CANCEL_MS = 80;
 export const START_TIMEOUT_MS = 3000;
@@ -58,13 +58,14 @@ export function createSpeech({
     }
   }
 
-  function speak(text) {
+  function speak(text, { interrupt = true } = {}) {
     if (!supported || !text) return false;
     try {
       if (!picked) pickVoice();
+      const busy = !!(synth.speaking || synth.pending);
+      if (busy && !interrupt) return true; // 低優先權重複提醒不打斷正在播報的重要語音
       clearPending();
       const gen = ++generation;
-      const busy = !!(synth.speaking || synth.pending);
       if (busy) synth.cancel();
       const u = new Utterance(text);
       u.lang = lang;

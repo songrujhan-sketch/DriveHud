@@ -54,3 +54,34 @@ export const OVERSPEED_REPEAT_TEXT = '請減速';
 export function overspeedText(limit) {
   return `注意，目前超速，${limitPart(limit)}`;
 }
+
+const SPEECH_PRIORITY = {
+  OVERSPEED_ALERT: 3,
+  APPROACH_ALERT: 2,
+  OVERSPEED_REPEAT: 1,
+};
+
+/**
+ * 從單次事件清單選出最該播報的一則語音事件：
+ * 1. 優先權：OVERSPEED_ALERT > APPROACH_ALERT > OVERSPEED_REPEAT
+ * 2. 同優先權取距離最近（distanceM 最小）者。
+ * @param {Array<{type?:string, speechText?:string, distanceM?:number}>} events
+ */
+export function pickSpeechEvent(events = []) {
+  if (!Array.isArray(events) || events.length === 0) return null;
+  let best = null;
+  let bestRank = 0;
+  let bestDist = Infinity;
+  for (const e of events) {
+    if (!e || !e.speechText) continue;
+    const rank = SPEECH_PRIORITY[e.type] || 0;
+    if (!rank) continue;
+    const dist = typeof e.distanceM === 'number' && Number.isFinite(e.distanceM) ? e.distanceM : Infinity;
+    if (rank > bestRank || (rank === bestRank && dist < bestDist)) {
+      best = e;
+      bestRank = rank;
+      bestDist = dist;
+    }
+  }
+  return best;
+}

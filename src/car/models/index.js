@@ -2,15 +2,15 @@
 // 改為動態載入：啟動時只載入目前選用的車款模組，其餘於切換時按需載入。
 
 export const MODELS = [
-  { id: 'valkyrie', displayName: '女武神', load: () => import('./valkyrie.js?v=1.10.0') },
-  { id: 'darkknight', displayName: '黑騎士', load: () => import('./darkknight.js?v=1.10.0') },
-  { id: 'asurada', displayName: '阿斯拉', load: () => import('./asurada.js?v=1.10.0') },
-  { id: 'rover', displayName: '豹勇士', load: () => import('./rover.js?v=1.10.0') },
-  { id: 'tumbler', displayName: '重騎兵', load: () => import('./tumbler.js?v=1.10.0') },
-  { id: 'daystar', displayName: '明日之星', load: () => import('./daystar.js?v=1.10.0') },
-  { id: 'carriage', displayName: '馬車', load: () => import('./carriage.js?v=1.10.0') },
-  { id: 'family', displayName: '休旅車', load: () => import('./family.js?v=1.10.0') },
-  { id: 'motorcycle', displayName: '重型機車', load: () => import('./motorcycle.js?v=1.10.0') },
+  { id: 'valkyrie', displayName: '女武神', load: () => import('./valkyrie.js?v=1.10.1') },
+  { id: 'darkknight', displayName: '黑騎士', load: () => import('./darkknight.js?v=1.10.1') },
+  { id: 'asurada', displayName: '阿斯拉', load: () => import('./asurada.js?v=1.10.1') },
+  { id: 'rover', displayName: '豹勇士', load: () => import('./rover.js?v=1.10.1') },
+  { id: 'tumbler', displayName: '重騎兵', load: () => import('./tumbler.js?v=1.10.1') },
+  { id: 'daystar', displayName: '明日之星', load: () => import('./daystar.js?v=1.10.1') },
+  { id: 'carriage', displayName: '馬車', load: () => import('./carriage.js?v=1.10.1') },
+  { id: 'family', displayName: '休旅車', load: () => import('./family.js?v=1.10.1') },
+  { id: 'motorcycle', displayName: '重型機車', load: () => import('./motorcycle.js?v=1.10.1') },
 ];
 
 export function getModel(id) {

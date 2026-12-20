@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CONFIG } from '../../config.js?v=1.10.0';
-import { createSpatialGrid, SCAN_RADIUS_M } from '../../src/engine/alertEngine.js?v=1.10.0';
-import { boundingBox } from '../../src/engine/geo.js?v=1.10.0';
+import { CONFIG } from '../../config.js';
+import { createSpatialGrid, SCAN_RADIUS_M } from '../../src/engine/alertEngine.js';
+import { boundingBox } from '../../src/engine/geo.js';
 import { cam, line, makeEngine, run } from './helpers.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');

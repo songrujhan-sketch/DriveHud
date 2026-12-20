@@ -1,12 +1,12 @@
 // 主畫面啟動：index.html 只需 <div id="root"></div> + <script type="module" src="…/main.js">。
 // 先畫出儀表，測速資料在背景載入；載入失敗或 0 筆時畫面與語音都會明說，不會假裝在偵測。
-import { CONFIG, createAlertEngine, loadCameraDataset, dataServices } from './deps.js?v=1.10.0';
-import { createApp } from './app.js?v=1.10.0';
-import { createSettingsStore } from './settings.js?v=1.10.0';
-import { createDataLoader } from './data-loader.js?v=1.10.0';
-import { createGeoSource } from '../adapters/geolocation.js?v=1.10.0';
-import { createSpeech } from '../adapters/speech.js?v=1.10.0';
-import { createWakeLock } from '../adapters/wakelock.js?v=1.10.0';
+import { CONFIG, createAlertEngine, loadCameraDataset, dataServices } from './deps.js?v=1.10.1';
+import { createApp } from './app.js?v=1.10.1';
+import { createSettingsStore } from './settings.js?v=1.10.1';
+import { createDataLoader } from './data-loader.js?v=1.10.1';
+import { createGeoSource } from '../adapters/geolocation.js?v=1.10.1';
+import { createSpeech } from '../adapters/speech.js?v=1.10.1';
+import { createWakeLock } from '../adapters/wakelock.js?v=1.10.1';
 
 function showFatal(root, err) {
   console.error('DriveHUD 無法啟動', err);

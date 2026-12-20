@@ -1,10 +1,10 @@
 // DriveHUD UI 外殼：live（真實 GPS）與 sim（模擬）共用同一組元件，差別只在餵資料的來源。
-import { CONFIG, createCarView } from './deps.js?v=1.10.0';
-import { createSettingsPanel, CAR_MODELS, CAR_COLORS, CAR_VIEWS, CAR_SCENES, CAR_TIMES } from './settings.js?v=1.10.0';
-import { estimateTurn } from '../car/turn.js?v=1.10.0';
-import { VERSION } from '../version.js?v=1.10.0';
-import { rovingRadios } from './a11y.js?v=1.10.0';
-import { isStale } from './settings-data.js?v=1.10.0';
+import { CONFIG, createCarView, pickSpeechEvent } from './deps.js?v=1.10.1';
+import { createSettingsPanel, CAR_MODELS, CAR_COLORS, CAR_VIEWS, CAR_SCENES, CAR_TIMES } from './settings.js?v=1.10.1';
+import { estimateTurn } from '../car/turn.js?v=1.10.1';
+import { VERSION } from '../version.js?v=1.10.1';
+import { rovingRadios } from './a11y.js?v=1.10.1';
+import { isStale } from './settings-data.js?v=1.10.1';
 
 export const VERSION_TAG = `V${VERSION.split('.').slice(0, 2).join('.')}`;
 
@@ -453,14 +453,17 @@ export function createApp({
   }
 
   function ingest(events = []) {
+    const spokenEvent = pickSpeechEvent(events);
+    if (spokenEvent) {
+      panel.duckMusic();
+      const ok = speech
+        ? speech.speak(spokenEvent.speechText, { interrupt: spokenEvent.type !== 'OVERSPEED_REPEAT' })
+        : false;
+      els.voiceWarn.hidden = ok !== false ? true : false;
+      spokenEvent.__spoken = ok;
+      if (spokenEvent.type !== 'OVERSPEED_REPEAT') els.srAlert.textContent = spokenEvent.speechText; // 螢幕閱讀器只播一次主要提醒
+    }
     for (const e of events) {
-      if ((e.type === 'APPROACH_ALERT' || e.type === 'OVERSPEED_ALERT' || e.type === 'OVERSPEED_REPEAT') && e.speechText) {
-        panel.duckMusic();
-        const ok = speech ? speech.speak(e.speechText) : false;
-        els.voiceWarn.hidden = ok !== false ? true : false;
-        e.__spoken = ok;
-        if (e.type !== 'OVERSPEED_REPEAT') els.srAlert.textContent = e.speechText; // 螢幕閱讀器只播一次主要提醒
-      }
       if (e.type === 'PASSED') {
         // 通過後短暫顯示「已通過測速點」，讓駕駛確定提醒結束
         passedUntil = Date.now() + config.ui.passedNoticeMs;
