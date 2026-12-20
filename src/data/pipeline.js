@@ -1,9 +1,9 @@
 // 文字 → 統計後的資料集：detectFormat → parse → normalize → dedupe → validate
 // （國道校正需要里程樁資料，在載入資料時由 src/ui/deps.js 套用，見 src/data/freeway.js）
-import { detectFormatDetail, parseNpa7320 } from './parsers.js?v=1.10.0';
-import { normalizeRows } from './normalize.js?v=1.10.0';
-import { dedupe } from './dedupe.js?v=1.10.0';
-import { validate } from './validate.js?v=1.10.0';
+import { detectFormatDetail, parseNpa7320 } from './parsers.js?v=1.10.1';
+import { normalizeRows } from './normalize.js?v=1.10.1';
+import { dedupe } from './dedupe.js?v=1.10.1';
+import { validate } from './validate.js?v=1.10.1';
 
 /** @returns {{ok:true, format:string, cameras:object[], stats:object} | {ok:false, reason:string}} */
 export function runPipeline(text, config) {

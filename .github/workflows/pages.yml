@@ -40,11 +40,19 @@ jobs:
       - name: Prepare dashboard files
         run: |
           mkdir _site
-          git archive HEAD assets data vendor src styles config.js index.html | tar -x -C _site
+          git archive HEAD assets data vendor src styles config.js index.html sw.js .nojekyll | tar -x -C _site
           # 只部署正式畫面需要的檔案：測試替身、車模展示頁與截圖、模擬頁程式不上線。
           rm -rf _site/src/ui/__stub__ _site/src/engine/__stub__ \
             _site/src/car/demo.html _site/src/car/demo-screenshots \
             _site/src/ui/sim.js _site/src/ui/index.template.html
+      - name: Verify deploy bundle
+        run: |
+          for f in _site/index.html _site/sw.js _site/.nojekyll _site/vendor/three.module.js _site/data/snapshots/cameras.json; do
+            test -f "$f" || { echo "Missing required deploy file: $f" >&2; exit 1; }
+          done
+          for d in _site/src/ui/__stub__ _site/src/car/demo-screenshots _site/e2e; do
+            test ! -e "$d" || { echo "Dev-only path leaked into deploy: $d" >&2; exit 1; }
+          done
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: _site

@@ -1,27 +1,44 @@
 // 整合點：app.js / main.js / settings.js 只從這裡 import 引擎、車模、資料。
-export { createAlertEngine } from '../engine/alertEngine.js?v=1.10.0';
-export { createCarView } from '../car/carView.js?v=1.10.0';
-export { mountSettingsData } from './settings-data.js?v=1.10.0';
-export { CONFIG } from '../../config.js?v=1.10.0';
+export { createAlertEngine } from '../engine/alertEngine.js?v=1.10.1';
+export { pickSpeechEvent } from '../engine/speech-text.js?v=1.10.1';
+export { createCarView } from '../car/carView.js?v=1.10.1';
+export { mountSettingsData } from './settings-data.js?v=1.10.1';
+export { CONFIG } from '../../config.js?v=1.10.1';
 
-import { CONFIG } from '../../config.js?v=1.10.0';
-import { createStore } from '../data/store.js?v=1.10.0';
-import { updateOnline, importFromFile } from '../data/update.js?v=1.10.0';
-import { refineFreewayCameras, makeStakeIndex } from '../data/freeway.js?v=1.10.0';
+import { CONFIG } from '../../config.js?v=1.10.1';
+import { createStore } from '../data/store.js?v=1.10.1';
+import { updateOnline, importFromFile } from '../data/update.js?v=1.10.1';
+import { refineFreewayCameras, makeStakeIndex } from '../data/freeway.js?v=1.10.1';
 
 // 國道校正需要里程樁資料（data/snapshots/freeway-stakes.json，約 250 KB）。
-// 匯入或先前存在 IndexedDB 的資料都在讀出時校正（重複做結果相同）；里程樁讀不到時維持原樣。
+// 匯入或先前存在 IndexedDB 的資料都在讀出時校正（重複做結果相同）；里程樁讀不到或逾時時維持原樣。
+let stakesIndex = null;
 let stakesPromise = null;
-function loadStakes() {
-  if (!stakesPromise) {
-    stakesPromise = fetch(new URL('../../data/snapshots/freeway-stakes.json?v=1.10.0', import.meta.url))
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j) => (j ? makeStakeIndex(j) : null))
-      .catch((err) => { console.warn('讀取國道里程樁失敗', err); stakesPromise = null; return null; });
-  }
-  return stakesPromise;
+function loadStakes({ fresh = false, timeoutMs = 5000 } = {}) {
+  if (stakesIndex) return Promise.resolve(stakesIndex);
+  if (!fresh && stakesPromise) return stakesPromise;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  const p = fetch(
+    new URL('../../data/snapshots/freeway-stakes.json?v=1.10.1', import.meta.url),
+    controller ? { signal: controller.signal } : undefined,
+  )
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => {
+      if (!j) return null;
+      stakesIndex = makeStakeIndex(j);
+      return stakesIndex;
+    })
+    .catch((err) => {
+      console.warn('讀取國道里程樁失敗', err);
+      if (!fresh) stakesPromise = null;
+      return null;
+    })
+    .finally(() => { if (timer != null) clearTimeout(timer); });
+  if (!fresh) stakesPromise = p;
+  return p;
 }
-const refined = async (list) => refineFreewayCameras(list, await loadStakes()).cameras;
+const refined = async (list, opts) => refineFreewayCameras(list, await loadStakes(opts)).cameras;
 
 /** 資料服務：IndexedDB store + 更新／匯入；更新成功後通知訂閱者（main.js → engine.setCameras）。 */
 const store = createStore({ config: CONFIG });
@@ -34,7 +51,7 @@ async function notifyCamerasUpdated() {
     const ds = await store.loadDataset();
     if (g !== notifyGen) return; // 之後又有更新：讓最新的那次通知
     if (ds && Array.isArray(ds.cameras)) {
-      const list = await refined(ds.cameras);
+      const list = await refined(ds.cameras, { fresh: true });
       if (g !== notifyGen) return;
       for (const cb of camerasListeners) cb(list, ds);
     }

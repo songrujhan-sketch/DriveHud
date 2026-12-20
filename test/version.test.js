@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { listModules, relativeImports, isVendor, HTML_FILES, HTML_REF_RE, stampModule } from '../scripts/set-version.mjs';
+import { listModules, relativeImports, isVendor, HTML_FILES, HTML_REF_RE, stampModule, stampSw } from '../scripts/set-version.mjs';
 import { VERSION } from '../src/version.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -49,4 +49,12 @@ test('stampModule：註解行與 vendor 不動，舊版號被取代', () => {
     " * @param {import('../contracts/types.js').Camera} c",
     "const m = await import('./lazy.js?v=9.9.9');",
   ].join('\n'));
+});
+
+test('sw.js 的 VERSION 與 package.json 同版', async () => {
+  const sw = await readFile(path.join(root, 'sw.js'), 'utf8');
+  const m = sw.match(/^const VERSION = ['"]([^'"]+)['"];/m);
+  assert.ok(m, 'sw.js 須定義 const VERSION');
+  assert.equal(m[1], pkg.version);
+  assert.match(stampSw(sw, '9.9.9'), /^const VERSION = '9\.9\.9';/m);
 });

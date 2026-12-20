@@ -1,8 +1,8 @@
 // 線上更新與匯入：下載／讀取 → 偵測格式 → 解析 → 正規化 → 去重 → 驗證 → 筆數檢查 → 儲存。
 // 回傳 { ok, reason, stats, fetchedAt }。任何失敗都不動舊資料。
-import { CONFIG } from '../../config.js?v=1.10.0';
-import { runPipeline } from './pipeline.js?v=1.10.0';
-import { createStore } from './store.js?v=1.10.0';
+import { CONFIG } from '../../config.js?v=1.10.1';
+import { runPipeline } from './pipeline.js?v=1.10.1';
+import { createStore } from './store.js?v=1.10.1';
 
 /** 官方全國 CSV 約 0.25 MB；超過 5 MB 幾乎不可能是正確檔案，也避免在主執行緒解析大檔把畫面卡住。 */
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;

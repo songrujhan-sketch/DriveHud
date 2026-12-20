@@ -113,6 +113,20 @@ test('語音：正常播放回傳 true，不回報失敗', () => {
   assert.deepEqual(seen, [true]);
 });
 
+test('語音：interrupt=false 時播報中不中斷現有語音，閒置時正常播報', () => {
+  const t = fakeTimers(), synth = fakeSynth();
+  const sp = createSpeech({ synth, Utterance: Utt, setTimer: t.set, clearTimer: t.clear });
+  assert.equal(sp.speak('前方一百公尺有測速照相'), true);
+  assert.equal(sp.speak('請減速', { interrupt: false }), true);
+  assert.equal(synth.cancels, 0);
+  assert.equal(synth.spoken.length, 1);
+
+  synth.speaking = false;
+  assert.equal(sp.speak('請減速', { interrupt: false }), true);
+  assert.equal(synth.spoken.length, 2);
+  assert.equal(synth.spoken[1].text, '請減速');
+});
+
 function fakeWakeNavigator({ fail = false } = {}) {
   const sentinels = [];
   return {

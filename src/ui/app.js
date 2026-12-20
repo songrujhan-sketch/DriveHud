@@ -1,10 +1,10 @@
 // DriveHUD UI 外殼：live（真實 GPS）與 sim（模擬）共用同一組元件，差別只在餵資料的來源。
-import { CONFIG, createCarView } from './deps.js?v=1.10.0';
-import { createSettingsPanel, CAR_MODELS, CAR_COLORS, CAR_VIEWS, CAR_SCENES, CAR_TIMES } from './settings.js?v=1.10.0';
-import { estimateTurn } from '../car/turn.js?v=1.10.0';
-import { VERSION } from '../version.js?v=1.10.0';
-import { rovingRadios } from './a11y.js?v=1.10.0';
-import { isStale } from './settings-data.js?v=1.10.0';
+import { CONFIG, createCarView, pickSpeechEvent } from './deps.js?v=1.10.1';
+import { createSettingsPanel, CAR_MODELS, CAR_COLORS, CAR_VIEWS, CAR_SCENES, CAR_TIMES } from './settings.js?v=1.10.1';
+import { estimateTurn } from '../car/turn.js?v=1.10.1';
+import { VERSION } from '../version.js?v=1.10.1';
+import { rovingRadios } from './a11y.js?v=1.10.1';
+import { isStale } from './settings-data.js?v=1.10.1';
 
 export const VERSION_TAG = `V${VERSION.split('.').slice(0, 2).join('.')}`;
 
@@ -33,11 +33,41 @@ export const DATA_MISSING_SPEECH = '測速資料未載入，目前無法提醒�
 const RADAR_DETAIL = {
   IDLE: '開始行車後偵測前方測速點',
   OK: '掃描行進方向的固定測速點',
+  POOR: '訊號受遮蔽（隧道／高架下方），暫停測速判定',
+  STALE: '暫無新定位（隧道／遮蔽區），恢復後自動續測',
+  RELOCATING: '返回前景重新取得定位中…',
   DENIED: '請開啟瀏覽器的定位權限後再試',
   UNAVAILABLE: '目前無法取得定位，請確認裝置已開啟定位服務',
   TIMEOUT: '等待新的 GPS 定位',
   UNSUPPORTED: '此瀏覽器環境不支援定位',
 };
+
+/** 區間測速接近提示徽章文字（保持精簡以免窄螢幕溢位）。 */
+export function intervalBadgeText(limit, overspeed) {
+  if (overspeed) return '區間測速 · 請減速';
+  return limit != null && Number.isFinite(limit) ? '區間測速 · 注意均速' : '區間測速';
+}
+
+/** 依 GPS 與測速資料狀態產出雷達狀態列標題與說明。 */
+export function radarCopy(gps, { dataState, passedActive = false, passedInterval = null, recentOk = false } = {}) {
+  const missing = DATA_LABEL[dataState];
+  if (missing) return { state: missing[0], detail: missing[1] };
+  if (gps === 'OK' && passedActive) {
+    const detail = passedInterval
+      ? (passedInterval.limit != null && Number.isFinite(passedInterval.limit)
+        ? `區間測速路段請維持平均車速 ≤ ${passedInterval.limit} km/h`
+        : '區間測速路段請注意平均車速')
+      : '繼續偵測前方測速點';
+    return { state: '已通過測速點', detail };
+  }
+  if ((gps === 'POOR' || gps === 'STALE') && recentOk) {
+    return { state: GPS_LABEL[gps] || gps, detail: '進入隧道或高架遮蔽區，恢復定位後自動繼續偵測' };
+  }
+  return {
+    state: gps === 'OK' ? '偵測中' : gps === 'IDLE' ? '待機中' : (GPS_LABEL[gps] || gps),
+    detail: RADAR_DETAIL[gps] || '等待有效的 GPS 訊號',
+  };
+}
 
 const HEADINGS = [
   ['N', '北'], ['NE', '東北'], ['E', '東'], ['SE', '東南'],
@@ -143,7 +173,8 @@ export function createApp({
     wakeWarn: $('#wake-warn'), retry: $('#radar-retry'), radarState: $('#radar-state'), radarDetail: $('#radar-detail'),
     kind: $('#ap-kind'), progress: $('#ap-progress-bar'), srAlert: $('#sr-alert'),
   };
-  let passedUntil = 0, passedTimer = null;
+  let passedUntil = 0, passedTimer = null, passedInterval = null;
+  let lastOkAt = 0;
   // 使用者可調的提醒選項（超速容忍、持續超速提醒）套到引擎；模擬頁的引擎沒有 setOptions，維持 config 預設。
   function applyAlertOptions(s = store.get()) {
     eng?.setOptions?.({ overspeedToleranceKmh: s.toleranceKmh ?? 0, overspeedRepeatS: s.overspeedRepeat ? config.ui.overspeedRepeatS : 0 });
@@ -278,7 +309,7 @@ export function createApp({
   function syncVehicleActions() {
     const jetOn = carReady && !!car.jetPreviewActive;
     const viewLocked = jetOn && !car.orbiting;
-    const busy = carReady && !!car.switching; // 換車淡出中：操作會作用在即將被換掉的車上，先暫停
+    const busy = carReady && (!!car.switching || !!car.contextLost); // 換車淡出或 WebGL context 遺失中：暫停操作
     jetButton.hidden = !carReady || !car.canPreviewJet();
     jetButton.setAttribute('aria-pressed', String(jetOn));
     jetButton.title = jetOn ? '關閉噴射' : '開啟噴射';
@@ -386,20 +417,19 @@ export function createApp({
       if (layout !== 'normal') { setAppearance(false); setPicker(false); }
     }
 
+    const nowMs = Date.now();
+    if (g === 'OK') lastOkAt = nowMs;
+    const recentOk = lastOkAt > 0 && nowMs - lastOkAt <= 30_000;
+    const passedActive = passedUntil > nowMs;
+    if (!passedActive) passedInterval = null;
+    appEl.dataset.signal = (g === 'POOR' || g === 'STALE') && recentOk ? 'shaded' : 'normal';
+
     els.gps.dataset.status = g;
     setText(els.gpsText, GPS_LABEL[g] || g);
-    const missing = DATA_LABEL[dataInfo.state];
     if (appEl.dataset.data !== dataInfo.state) appEl.dataset.data = dataInfo.state;
-    if (missing) {
-      setText(els.radarState, missing[0]);
-      setText(els.radarDetail, missing[1]);
-    } else if (g === 'OK' && passedUntil > Date.now()) {
-      setText(els.radarState, '已通過測速點');
-      setText(els.radarDetail, '繼續偵測前方測速點');
-    } else {
-      setText(els.radarState, g === 'OK' ? '偵測中' : g === 'IDLE' ? '待機中' : (GPS_LABEL[g] || g));
-      setText(els.radarDetail, RADAR_DETAIL[g] || '等待有效的 GPS 訊號');
-    }
+    const copy = radarCopy(g, { dataState: dataInfo.state, passedActive, passedInterval, recentOk });
+    setText(els.radarState, copy.state);
+    setText(els.radarDetail, copy.detail);
     els.retry.hidden = !(onRetryData && (dataInfo.state === 'empty' || dataInfo.state === 'error'));
     // 測速資料超過 90 天：設定鈕加提示點（不打擾行車畫面）
     const stale = dataInfo.state === 'ready' && isStale(dataInfo.fetchedAt);
@@ -438,6 +468,7 @@ export function createApp({
       setText(els.dist, String(Math.max(0, Math.round(f.distanceM / 10) * 10)));
       setText(els.addr, f.camera.address || '');
       els.kind.hidden = !f.camera.interval;
+      if (f.camera.interval) setText(els.kind, intervalBadgeText(lim, over));
       // 距離進度：從提醒那一刻（半徑）到相機位置
       const radius = f.radiusM > 0 ? f.radiusM : Math.max(f.distanceM, 200);
       const p = Math.min(1, Math.max(0, 1 - f.distanceM / radius));
@@ -453,17 +484,21 @@ export function createApp({
   }
 
   function ingest(events = []) {
+    const spokenEvent = pickSpeechEvent(events);
+    if (spokenEvent) {
+      panel.duckMusic();
+      const ok = speech
+        ? speech.speak(spokenEvent.speechText, { interrupt: spokenEvent.type !== 'OVERSPEED_REPEAT' })
+        : false;
+      els.voiceWarn.hidden = ok !== false ? true : false;
+      spokenEvent.__spoken = ok;
+      if (spokenEvent.type !== 'OVERSPEED_REPEAT') els.srAlert.textContent = spokenEvent.speechText; // 螢幕閱讀器只播一次主要提醒
+    }
     for (const e of events) {
-      if ((e.type === 'APPROACH_ALERT' || e.type === 'OVERSPEED_ALERT' || e.type === 'OVERSPEED_REPEAT') && e.speechText) {
-        panel.duckMusic();
-        const ok = speech ? speech.speak(e.speechText) : false;
-        els.voiceWarn.hidden = ok !== false ? true : false;
-        e.__spoken = ok;
-        if (e.type !== 'OVERSPEED_REPEAT') els.srAlert.textContent = e.speechText; // 螢幕閱讀器只播一次主要提醒
-      }
       if (e.type === 'PASSED') {
         // 通過後短暫顯示「已通過測速點」，讓駕駛確定提醒結束
         passedUntil = Date.now() + config.ui.passedNoticeMs;
+        passedInterval = e.camera?.interval ? { limit: e.camera.limit ?? null } : null;
         clearTimeout(passedTimer);
         passedTimer = setTimeout(() => render(), config.ui.passedNoticeMs + 50);
       }
@@ -514,6 +549,7 @@ export function createApp({
     geo?.stop(); wakeLock?.release(); speech?.cancel?.();
     clearInterval(tickTimer); tickTimer = null;
     eng?.reset(); adapterStatus = null; resetTurn(); relocating = false;
+    lastOkAt = 0; passedUntil = 0; passedInterval = null;
     els.start.textContent = '開始行車'; els.voiceWarn.hidden = true;
     els.start.setAttribute('aria-pressed', 'false');
     syncWakeWarn();
@@ -558,7 +594,7 @@ export function createApp({
     el: appEl,
     start, render, ingest, onFix, panel,
     get car() { return car; },
-    setEngine(e) { resetTurn(); eng = e; relocating = false; applyAlertOptions(); render(); },
+    setEngine(e) { resetTurn(); eng = e; relocating = false; lastOkAt = 0; applyAlertOptions(); render(); },
     /** 測速資料狀態：{ state: 'loading'|'ready'|'empty'|'error', count } */
     setData(d) {
       dataInfo = { ...dataInfo, ...d };

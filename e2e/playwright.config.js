@@ -21,7 +21,7 @@ export default defineConfig({
   workers: 1,
   reporter: [['list']],
   outputDir: 'test-results',
-  use: { baseURL: `http://localhost:${PORT}` },
+  use: { baseURL: `http://localhost:${PORT}`, serviceWorkers: 'block' },
   projects: [
     { name: 'landscape', use: { ...base, viewport: { width: 852, height: 393 } } },
     { name: 'portrait', use: { ...base, viewport: { width: 393, height: 852 } } },
