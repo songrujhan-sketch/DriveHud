@@ -8,6 +8,50 @@ import { approachText, overspeedText, OVERSPEED_REPEAT_TEXT } from './speech-tex
 /** 只對距離 ≤ 此值的相機做細算（先以 bounding box 預篩） */
 export const SCAN_RADIUS_M = 2000;
 
+/** 空間格網預設邊長（約 2.2 km 緯度 / 2.0 km 經度），用來將 O(N) 掃描降為常數鄰近格查詢。 */
+export const GRID_CELL_DEG = 0.02;
+
+/**
+ * 建立簡易空間格網索引，加速 bounding box 預篩。
+ * @param {import('../contracts/types.js').Camera[]} cameras
+ * @param {number} [cellDeg]
+ */
+export function createSpatialGrid(cameras, cellDeg = GRID_CELL_DEG) {
+  const cells = new Map();
+  if (Array.isArray(cameras) && Number.isFinite(cellDeg) && cellDeg > 0) {
+    for (const cam of cameras) {
+      if (!Number.isFinite(cam?.lat) || !Number.isFinite(cam?.lon)) continue;
+      const gx = Math.floor(cam.lat / cellDeg);
+      const gy = Math.floor(cam.lon / cellDeg);
+      const key = `${gx},${gy}`;
+      let bucket = cells.get(key);
+      if (!bucket) {
+        bucket = [];
+        cells.set(key, bucket);
+      }
+      bucket.push(cam);
+    }
+  }
+
+  return {
+    /** 依 boundingBox 查詢可能落入範圍內的相機清單。 */
+    queryBox(box) {
+      const out = [];
+      const minX = Math.floor(box.minLat / cellDeg);
+      const maxX = Math.floor(box.maxLat / cellDeg);
+      const minY = Math.floor(box.minLon / cellDeg);
+      const maxY = Math.floor(box.maxLon / cellDeg);
+      for (let gx = minX; gx <= maxX; gx++) {
+        for (let gy = minY; gy <= maxY; gy++) {
+          const bucket = cells.get(`${gx},${gy}`);
+          if (bucket) out.push(...bucket);
+        }
+      }
+      return out;
+    },
+  };
+}
+
 /**
  * 車輛 heading 與相機 bearings 的方向關係。
  * @param {import('../contracts/types.js').Camera} camera
@@ -53,6 +97,7 @@ export function createAlertEngine({ cameras, config, now = () => Date.now() }) {
   const F = config.fix;
 
   let cams = Array.isArray(cameras) ? cameras.slice() : [];
+  let grid = createSpatialGrid(cams);
   /** @type {Map<string, any>} 非 IDLE 的相機狀態 */
   let states = new Map();
   let s;
@@ -105,7 +150,7 @@ export function createAlertEngine({ cameras, config, now = () => Date.now() }) {
     const t = fix.t;
     const box = boundingBox(fix.lat, fix.lon, SCAN_RADIUS_M);
     const inBox = [];
-    for (const cam of cams) {
+    for (const cam of grid.queryBox(box)) {
       if (cam.lat < box.minLat || cam.lat > box.maxLat || cam.lon < box.minLon || cam.lon > box.maxLon) continue;
       const d = haversineM(fix.lat, fix.lon, cam.lat, cam.lon);
       if (d <= SCAN_RADIUS_M) inBox.push({ cam, d });
@@ -306,6 +351,7 @@ export function createAlertEngine({ cameras, config, now = () => Date.now() }) {
 
   function setCameras(next) {
     cams = Array.isArray(next) ? next.slice() : [];
+    grid = createSpatialGrid(cams);
     const ids = new Set(cams.map((c) => c.id));
     for (const id of [...states.keys()]) if (!ids.has(id)) states.delete(id);
   }
